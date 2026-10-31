@@ -12,6 +12,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 class AIController extends Controller
 {
@@ -28,14 +29,14 @@ class AIController extends Controller
      */
     public function chat(Request $request): JsonResponse
     {
-        $request->validate([
+        $validated = $request->validate([
             'message' => ['required', 'string', 'max:2000'],
         ]);
 
         $messages = [
             [
                 'role' => 'user',
-                'content' => $request->string('message'),
+                'content' => $validated['message'],
             ],
         ];
 
@@ -53,12 +54,12 @@ class AIController extends Controller
      */
     public function transactionDraft(Request $request): JsonResponse
     {
-        $request->validate([
+        $validated = $request->validate([
             'message' => ['required', 'string', 'max:2000'],
         ]);
 
         $result = $this->aiService->extractTransactionDraft(
-            $request->string('message'),
+            $validated['message'],
             Auth::id()
         );
 
@@ -75,7 +76,7 @@ class AIController extends Controller
      */
     public function saveDraft(Request $request): JsonResponse
     {
-        $request->validate([
+        $validated = $request->validate([
             'type' => ['required', 'in:income,expense,transfer'],
             'amount' => ['required', 'integer', 'min:1'],
             'date' => ['required', 'date'],
@@ -87,15 +88,21 @@ class AIController extends Controller
             'clarifications' => ['sometimes', 'array'],
         ]);
 
-        if (! empty($request->validated()['clarifications'])) {
+        if (! empty($validated['clarifications'])) {
             return response()->json([
                 'message' => 'Mohon lengkapi klarifikasi sebelum menyimpan draft.',
-                'clarifications' => $request->validated()['clarifications'],
+                'clarifications' => $validated['clarifications'],
             ], 422);
         }
 
-        $validated = $request->validated();
         $userId = Auth::id();
+
+        // Resolve money location ID berdasarkan tipe transaksi:
+        // - income/expense: gunakan 'money_location' sebagai sumber
+        // - transfer: gunakan 'source_money_location' sebagai sumber
+        $sourceLocationName = $validated['type'] === 'transfer'
+            ? ($validated['source_money_location'] ?? null)
+            : ($validated['money_location'] ?? null);
 
         $data = [
             'user_id' => $userId,
@@ -108,9 +115,9 @@ class AIController extends Controller
             'destination_money_location_id' => null,
         ];
 
-        // Resolve money location by name (case-insensitive, exact match)
-        if (! empty($validated['money_location'])) {
-            $name = strtolower(trim($validated['money_location']));
+        // Resolve sumber money location by name (case-insensitive, exact match)
+        if (! empty($sourceLocationName)) {
+            $name = strtolower(trim($sourceLocationName));
 
             // Cek apakah nama ambigu (lebih dari satu lokasi dengan nama sama)
             $matchingCount = MoneyLocation::forUser($userId)
@@ -121,7 +128,7 @@ class AIController extends Controller
                 return response()->json([
                     'message' => 'Nama lokasi uang ambigu. Silakan pilih lokasi yang lebih spesifik.',
                     'clarifications' => [
-                        "Ditemukan {$matchingCount} lokasi uang dengan nama '{$validated['money_location']}'.",
+                        "Ditemukan {$matchingCount} lokasi uang dengan nama '{$sourceLocationName}'.",
                     ],
                 ], 422);
             }
@@ -132,7 +139,7 @@ class AIController extends Controller
 
             if (! $ml) {
                 return response()->json([
-                    'message' => "Lokasi uang '{$validated['money_location']}' tidak ditemukan.",
+                    'message' => "Lokasi uang '{$sourceLocationName}' tidak ditemukan.",
                     'clarifications' => [
                         "Silakan sebutkan nama lokasi uang yang valid atau tambahkan terlebih dahulu.",
                     ],
@@ -142,20 +149,22 @@ class AIController extends Controller
             $data['money_location_id'] = $ml->id;
         }
 
-        // Validasi money_location_id wajib untuk income/expense
-        if (in_array($validated['type'], ['income', 'expense']) && ! $data['money_location_id']) {
+        // Validasi money_location_id wajib untuk income/expense/transfer (sumber)
+        if (! $data['money_location_id']) {
+            $label = $validated['type'] === 'transfer' ? 'sumber' : 'lokasi uang';
             return response()->json([
-                'message' => 'Lokasi uang wajib diisi untuk pemasukan atau pengeluaran.',
+                'message' => "Lokasi uang {$label} wajib diisi untuk {$validated['type']}.",
                 'clarifications' => [
-                    'Silakan sebutkan lokasi uang tempat uang masuk atau keluar.',
+                    'Silakan sebutkan nama lokasi uang yang valid.',
                 ],
             ], 422);
         }
 
-        // Resolve destination for transfer
+        // Resolve destinasi untuk transfer
         if ($validated['type'] === 'transfer') {
-            if (! empty($validated['destination_money_location'])) {
-                $destName = strtolower(trim($validated['destination_money_location']));
+            $destNameRaw = $validated['destination_money_location'] ?? null;
+            if (! empty($destNameRaw)) {
+                $destName = strtolower(trim($destNameRaw));
 
                 $destMatchingCount = MoneyLocation::forUser($userId)
                     ->whereRaw('LOWER(name) = ?', [$destName])
@@ -165,7 +174,7 @@ class AIController extends Controller
                     return response()->json([
                         'message' => 'Nama lokasi tujuan ambigu. Silakan pilih lokasi yang lebih spesifik.',
                         'clarifications' => [
-                            "Ditemukan {$destMatchingCount} lokasi uang dengan nama '{$validated['destination_money_location']}'.",
+                            "Ditemukan {$destMatchingCount} lokasi uang dengan nama '{$destNameRaw}'.",
                         ],
                     ], 422);
                 }
@@ -176,7 +185,7 @@ class AIController extends Controller
 
                 if (! $dest) {
                     return response()->json([
-                        'message' => "Lokasi tujuan '{$validated['destination_money_location']}' tidak ditemukan.",
+                        'message' => "Lokasi tujuan '{$destNameRaw}' tidak ditemukan.",
                         'clarifications' => [
                             "Silakan sebutkan nama lokasi tujuan yang valid.",
                         ],
@@ -194,11 +203,22 @@ class AIController extends Controller
                     ],
                 ], 422);
             }
+
+            // Validasi sumber dan tujuan tidak sama
+            if ($data['money_location_id'] === $data['destination_money_location_id']) {
+                return response()->json([
+                    'message' => 'Sumber dan tujuan transfer harus berbeda.',
+                    'clarifications' => [
+                        'Silakan pilih lokasi sumber dan tujuan yang berbeda.',
+                    ],
+                ], 422);
+            }
         }
 
-        // Resolve category by name
-        if (! empty($validated['category'])) {
-            $catName = strtolower(trim($validated['category']));
+        // Resolve kategori untuk income/expense
+        $categoryName = $validated['category'] ?? null;
+        if ($validated['type'] !== 'transfer' && ! empty($categoryName)) {
+            $catName = strtolower(trim($categoryName));
 
             $cat = Category::forUser($userId)
                 ->whereRaw('LOWER(name) = ?', [$catName])
@@ -207,10 +227,9 @@ class AIController extends Controller
 
             if ($cat) {
                 $data['category_id'] = $cat->id;
-            } elseif ($validated['type'] !== 'transfer') {
-                // Kategori opsional untuk income/expense, tapi jika disebutkan harus valid
+            } else {
                 return response()->json([
-                    'message' => "Kategori '{$validated['category']}' tidak ditemukan untuk jenis transaksi ini.",
+                    'message' => "Kategori '{$categoryName}' tidak ditemukan untuk jenis transaksi ini.",
                     'clarifications' => [
                         'Silakan sebutkan kategori yang valid atau biarkan kosong.',
                     ],
@@ -225,6 +244,11 @@ class AIController extends Controller
                 'message' => 'Draft transaksi berhasil disimpan.',
                 'transaction' => $transaction,
             ], 201);
+        } catch (ValidationException $e) {
+            return response()->json([
+                'message' => 'Gagal menyimpan draft transaksi.',
+                'clarifications' => array_values($e->errors()),
+            ], 422);
         } catch (\Throwable $e) {
             Log::error('AI save draft failed: ' . $e->getMessage());
 
@@ -239,7 +263,7 @@ class AIController extends Controller
      */
     public function receiptExtract(Request $request): JsonResponse
     {
-        $request->validate([
+        $validated = $request->validate([
             'image' => ['required', 'image', 'max:10240'], // maks 10 MB
         ]);
 

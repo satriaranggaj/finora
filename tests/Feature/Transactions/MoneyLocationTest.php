@@ -23,7 +23,7 @@ class MoneyLocationTest extends TestCase
     }
 
     /** @test */
-    public function money_location_berhasil_ditambahkan(): void
+    public function test_money_location_berhasil_ditambahkan(): void
     {
         $response = $this->postJson('/api/money-locations', [
             'name' => 'Dompet Baru',
@@ -41,7 +41,7 @@ class MoneyLocationTest extends TestCase
     }
 
     /** @test */
-    public function daftar_money_location_hanya_milik_pengguna_yang_login(): void
+    public function test_daftar_money_location_hanya_milik_pengguna_yang_login(): void
     {
         MoneyLocation::factory()->create([
             'user_id' => $this->user->id,
@@ -63,7 +63,7 @@ class MoneyLocationTest extends TestCase
     }
 
     /** @test */
-    public function money_location_dengan_transaksi_tidak_dapat_dihapus(): void
+    public function test_money_location_dengan_transaksi_tidak_dapat_dihapus(): void
     {
         $ml = MoneyLocation::factory()->create([
             'user_id' => $this->user->id,
@@ -94,7 +94,7 @@ class MoneyLocationTest extends TestCase
     }
 
     /** @test */
-    public function money_location_tanpa_transaksi_dapat_dihapus(): void
+    public function test_money_location_tanpa_transaksi_dapat_dihapus(): void
     {
         $ml = MoneyLocation::factory()->create([
             'user_id' => $this->user->id,
@@ -110,7 +110,7 @@ class MoneyLocationTest extends TestCase
     }
 
     /** @test */
-    public function pengguna_tidak_dapat_menghapus_money_location_pengguna_lain(): void
+    public function test_pengguna_tidak_dapat_menghapus_money_location_pengguna_lain(): void
     {
         $ml = MoneyLocation::factory()->create([
             'user_id' => $this->otherUser->id,

@@ -14,7 +14,9 @@ class CreateTransaction
      * Buat transaksi baru (income / expense / transfer) secara atomic dan concurrency-safe.
      *
      * Semua validasi kepemilikan dan saldo dilakukan di dalam DB::transaction()
-     * dengan lockForUpdate() pada Money Location yang terkait.
+     * dengan lockForUpdate() pada Money Location yang terkait. Untuk transfer,
+     * kedua Money Location di-lock berdasarkan urutan ID yang terurut untuk
+     * mencegah deadlock.
      *
      * @param  array{
      *     user_id: int,
@@ -47,6 +49,21 @@ class CreateTransaction
             ]);
         }
 
+        // Untuk transfer, validasi sumber dan tujuan berbeda
+        if ($type === 'transfer') {
+            if (! $destinationId) {
+                throw ValidationException::withMessages([
+                    'destination_money_location_id' => 'Tujuan transfer wajib diisi.',
+                ]);
+            }
+
+            if ($moneyLocationId == $destinationId) {
+                throw ValidationException::withMessages([
+                    'destination_money_location_id' => 'Tujuan transfer harus berbeda dengan sumber.',
+                ]);
+            }
+        }
+
         return DB::transaction(function () use (
             $userId,
             $type,
@@ -57,44 +74,34 @@ class CreateTransaction
             $transactionDate,
             $description
         ) {
-            // ---------- Validasi kepemilikan Money Location sumber ----------
-            $source = MoneyLocation::forUser($userId)
-                ->where('id', $moneyLocationId)
+            // ---------- Kumpulkan semua Money Location yang akan di-lock ----------
+            $lockIds = [$moneyLocationId];
+            if ($type === 'transfer' && $destinationId) {
+                $lockIds[] = $destinationId;
+            }
+
+            // Urutkan ID secara deterministik untuk mencegah deadlock
+            sort($lockIds);
+
+            // ---------- Lock semua Money Location secara bersamaan ----------
+            $lockedLocations = MoneyLocation::forUser($userId)
+                ->whereIn('id', $lockIds)
                 ->lockForUpdate()
-                ->first();
+                ->get()
+                ->keyBy('id');
+
+            // ---------- Validasi kepemilikan Money Location sumber ----------
+            $source = $lockedLocations->get($moneyLocationId);
 
             if (! $source) {
                 throw ValidationException::withMessages([
-                    'money_location_id' => 'Money location sumber tidak valid atau tidak dimiliki oleh Anda.',
+                    'money_location_id' => 'Money location tidak valid atau tidak dimiliki oleh Anda.',
                 ]);
             }
 
             // ---------- Validasi untuk transfer ----------
             if ($type === 'transfer') {
-                if (! $destinationId) {
-                    throw ValidationException::withMessages([
-                        'destination_money_location_id' => 'Tujuan transfer wajib diisi.',
-                    ]);
-                }
-
-                if ($moneyLocationId == $destinationId) {
-                    throw ValidationException::withMessages([
-                        'destination_money_location_id' => 'Tujuan transfer harus berbeda dengan sumber.',
-                    ]);
-                }
-
-                // Lock destinasi dengan urutan konsisten (ID terkecil dulu) untuk mencegah deadlock
-                $lockIds = [$moneyLocationId, $destinationId];
-                sort($lockIds);
-
-                MoneyLocation::forUser($userId)
-                    ->whereIn('id', $lockIds)
-                    ->lockForUpdate()
-                    ->get();
-
-                $destination = MoneyLocation::forUser($userId)
-                    ->where('id', $destinationId)
-                    ->first();
+                $destination = $lockedLocations->get($destinationId);
 
                 if (! $destination) {
                     throw ValidationException::withMessages([
@@ -102,18 +109,20 @@ class CreateTransaction
                     ]);
                 }
 
-                // Validasi saldo sumber mencukupi
+                // Validasi saldo sumber mencukupi (setelah lock diperoleh)
                 if ($source->currentBalance() - $amount < 0) {
                     throw ValidationException::withMessages([
                         'amount' => 'Saldo sumber tidak mencukupi untuk transfer.',
                     ]);
                 }
             } else {
-                // Untuk income/expense, pastikan money location dimiliki pengguna
-                if (! $source) {
-                    throw ValidationException::withMessages([
-                        'money_location_id' => 'Money location tidak valid atau tidak dimiliki oleh Anda.',
-                    ]);
+                // Untuk income/expense, validasi saldo expense tidak boleh negatif
+                if ($type === 'expense') {
+                    if ($source->currentBalance() - $amount < 0) {
+                        throw ValidationException::withMessages([
+                            'amount' => 'Saldo tidak mencukupi untuk pengeluaran.',
+                        ]);
+                    }
                 }
 
                 // Validasi kategori untuk income/expense

@@ -39,7 +39,7 @@ class AITest extends TestCase
     }
 
     /** @test */
-    public function ai_status_mengembalikan_provider_dan_model(): void
+    public function test_ai_status_mengembalikan_provider_dan_model(): void
     {
         $response = $this->getJson('/ai/status');
         $response->assertStatus(200);
@@ -51,7 +51,7 @@ class AITest extends TestCase
     }
 
     /** @test */
-    public function ai_chat_mengembalikan_respon_dalam_bahasa_indonesia(): void
+    public function test_ai_chat_mengembalikan_respon_dalam_bahasa_indonesia(): void
     {
         $response = $this->postJson('/ai/chat', [
             'message' => 'Halo, apa kabar?',
@@ -65,7 +65,7 @@ class AITest extends TestCase
     }
 
     /** @test */
-    public function ai_transaction_draft_mengembalikan_struktur_yang_benar(): void
+    public function test_ai_transaction_draft_mengembalikan_struktur_yang_benar(): void
     {
         $response = $this->postJson('/ai/transaction-draft', [
             'message' => 'Saya gajian 5 juta masuk BCA',
@@ -81,7 +81,7 @@ class AITest extends TestCase
     }
 
     /** @test */
-    public function ai_draft_transfer_dengan_nama_lokasi_tidak_dikenal_ditolak(): void
+    public function test_ai_draft_transfer_dengan_nama_lokasi_tidak_dikenal_ditolak(): void
     {
         $response = $this->postJson('/ai/transaction-draft/save', [
             'type' => 'transfer',
@@ -96,7 +96,7 @@ class AITest extends TestCase
     }
 
     /** @test */
-    public function ai_draft_transfer_sumber_dan_tujuan_sama_ditolak(): void
+    public function test_ai_draft_transfer_sumber_dan_tujuan_sama_ditolak(): void
     {
         $response = $this->postJson('/ai/transaction-draft/save', [
             'type' => 'transfer',
@@ -111,7 +111,7 @@ class AITest extends TestCase
     }
 
     /** @test */
-    public function ai_draft_tidak_dapat_disimpan_tanpa_money_location_untuk_income(): void
+    public function test_ai_draft_tidak_dapat_disimpan_tanpa_money_location_untuk_income(): void
     {
         $response = $this->postJson('/ai/transaction-draft/save', [
             'type' => 'income',
@@ -124,7 +124,7 @@ class AITest extends TestCase
     }
 
     /** @test */
-    public function ai_draft_berhasil_disimpan_setelah_klarifikasi_dilengkapi(): void
+    public function test_ai_draft_berhasil_disimpan_setelah_klarifikasi_dilengkapi(): void
     {
         $response = $this->postJson('/ai/transaction-draft/save', [
             'type' => 'expense',
@@ -151,7 +151,7 @@ class AITest extends TestCase
     }
 
     /** @test */
-    public function error_provider_tidak_membocorkan_detail_internal(): void
+    public function test_error_provider_tidak_membocorkan_detail_internal(): void
     {
         // Tukar provider dengan yang salah untuk memicu error
         config(['ai.enabled' => true, 'ai.provider' => 'nonexistent']);
@@ -171,7 +171,90 @@ class AITest extends TestCase
     }
 
     /** @test */
-    public function draft_tidak_tersimpan_sebelum_konfirmasi(): void
+    public function test_ai_draft_transfer_tanpa_sumber_ditolak(): void
+    {
+        $response = $this->postJson('/ai/transaction-draft/save', [
+            'type' => 'transfer',
+            'amount' => 100000,
+            'date' => '2026-10-30',
+            'description' => 'Transfer',
+            'destination_money_location' => 'Dompet',
+        ]);
+
+        $response->assertStatus(422);
+    }
+
+    /** @test */
+    public function test_ai_draft_transfer_tanpa_tujuan_ditolak(): void
+    {
+        $response = $this->postJson('/ai/transaction-draft/save', [
+            'type' => 'transfer',
+            'amount' => 100000,
+            'date' => '2026-10-30',
+            'description' => 'Transfer',
+            'source_money_location' => 'Dompet',
+        ]);
+
+        $response->assertStatus(422);
+    }
+
+    /** @test */
+    public function test_ai_draft_dengan_money_location_tidak_ditemukan_ditolak(): void
+    {
+        $response = $this->postJson('/ai/transaction-draft/save', [
+            'type' => 'expense',
+            'amount' => 50000,
+            'date' => '2026-10-30',
+            'description' => 'Makan siang',
+            'money_location' => 'Lokasi Tidak Ada',
+        ]);
+
+        $response->assertStatus(422);
+    }
+
+    /** @test */
+    public function test_ai_draft_dengan_nominal_tidak_valid_ditolak(): void
+    {
+        $response = $this->postJson('/ai/transaction-draft/save', [
+            'type' => 'expense',
+            'amount' => 0,
+            'date' => '2026-10-30',
+            'description' => 'Makan siang',
+            'money_location' => 'Dompet',
+        ]);
+
+        $response->assertStatus(422);
+    }
+
+    /** @test */
+    public function test_ai_draft_berhasil_disimpan_transfer(): void
+    {
+        $response = $this->postJson('/ai/transaction-draft/save', [
+            'type' => 'transfer',
+            'amount' => 200000,
+            'date' => '2026-10-30',
+            'description' => 'Top-up BCA',
+            'source_money_location' => 'Dompet',
+            'destination_money_location' => 'BCA',
+        ]);
+
+        $response->assertStatus(201);
+        $response->assertJsonStructure([
+            'message',
+            'transaction' => ['id', 'type', 'amount', 'money_location_id', 'destination_money_location_id'],
+        ]);
+
+        $this->assertDatabaseHas('transactions', [
+            'user_id' => $this->user->id,
+            'type' => 'transfer',
+            'amount' => 200000,
+            'money_location_id' => $this->mlDompet->id,
+            'destination_money_location_id' => $this->mlBca->id,
+        ]);
+    }
+
+    /** @test */
+    public function test_draft_tidak_tersimpan_sebelum_konfirmasi(): void
     {
         // Draft endpoint hanya menyimpan setelah divalidasi dan dikonfirmasi melalui saveDraft
         // Dengan tidak memberikan money_location untuk income, seharusnya ditolak

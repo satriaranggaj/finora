@@ -19,6 +19,18 @@ class MoneyLocation extends Model
     #[Hidden(['user_id', 'created_at', 'updated_at'])]
 
     /**
+     * The attributes that are mass assignable.
+     *
+     * @var array<int, string>
+     */
+    protected $fillable = [
+        'user_id',
+        'name',
+        'type',
+        'initial_balance',
+    ];
+
+    /**
      * The attributes that should be cast.
      *
      * @return array<string, string>
@@ -75,18 +87,32 @@ class MoneyLocation extends Model
      * Menghitung saldo saat ini berdasarkan transaksi terkait.
      *
      * Rumus: initial_balance + income - expense - transfer_out + transfer_in
+     *
+     * @param  int|null  $excludeTransactionId  Transaksi yang akan dikecualikan dari perhitungan (digunakan saat update)
+     * @return int
      */
-    public function currentBalance(): int
+    public function currentBalance(?int $excludeTransactionId = null): int
     {
         $userId = $this->user_id;
 
-        $income = (int) $this->transactions()->where('type', 'income')->sum('amount');
-        $expense = (int) $this->transactions()->where('type', 'expense')->sum('amount');
-        $transferOut = (int) $this->transactions()->where('type', 'transfer')->sum('amount');
-        $transferIn = (int) Transaction::where('user_id', $userId)
+        $incomeQuery = $this->transactions()->where('type', 'income');
+        $expenseQuery = $this->transactions()->where('type', 'expense');
+        $transferOutQuery = $this->transactions()->where('type', 'transfer');
+        $transferInQuery = Transaction::where('user_id', $userId)
             ->where('destination_money_location_id', $this->id)
-            ->where('type', 'transfer')
-            ->sum('amount');
+            ->where('type', 'transfer');
+
+        if ($excludeTransactionId) {
+            $incomeQuery->where('id', '!=', $excludeTransactionId);
+            $expenseQuery->where('id', '!=', $excludeTransactionId);
+            $transferOutQuery->where('id', '!=', $excludeTransactionId);
+            $transferInQuery->where('id', '!=', $excludeTransactionId);
+        }
+
+        $income = (int) $incomeQuery->sum('amount');
+        $expense = (int) $expenseQuery->sum('amount');
+        $transferOut = (int) $transferOutQuery->sum('amount');
+        $transferIn = (int) $transferInQuery->sum('amount');
 
         return (int) $this->initial_balance
             + $income

@@ -18,6 +18,17 @@ class Category extends Model
     #[Hidden(['user_id', 'created_at', 'updated_at'])]
 
     /**
+     * The attributes that are mass assignable.
+     *
+     * @var array<int, string>
+     */
+    protected $fillable = [
+        'user_id',
+        'name',
+        'type',
+    ];
+
+    /**
      * Get the user that owns the category.
      */
     public function user(): BelongsTo

@@ -54,7 +54,7 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
-    public function income_berhasil_dibuat_dan_menambah_saldo(): void
+    public function test_income_berhasil_dibuat_dan_menambah_saldo(): void
     {
         $response = $this->postJson('/api/transactions', [
             'type' => 'income',
@@ -86,7 +86,7 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
-    public function income_tidak_dapat_menggunakan_lokasi_milik_pengguna_lain(): void
+    public function test_income_tidak_dapat_menggunakan_lokasi_milik_pengguna_lain(): void
     {
         $response = $this->postJson('/api/transactions', [
             'type' => 'income',
@@ -101,7 +101,7 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
-    public function income_nominal_nol_ditolak(): void
+    public function test_income_nominal_nol_ditolak(): void
     {
         $response = $this->postJson('/api/transactions', [
             'type' => 'income',
@@ -115,7 +115,7 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
-    public function expense_berhasil_dibuat_dan_mengurangi_saldo(): void
+    public function test_expense_berhasil_dibuat_dan_mengurangi_saldo(): void
     {
         $response = $this->postJson('/api/transactions', [
             'type' => 'expense',
@@ -135,7 +135,7 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
-    public function expense_melebihi_saldo_ditolak_jika_saldo_negatif(): void
+    public function test_expense_melebihi_saldo_ditolak_jika_saldo_negatif(): void
     {
         // Coba keluarkan lebih dari saldo
         $response = $this->postJson('/api/transactions', [
@@ -153,7 +153,7 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
-    public function transfer_berhasil_saldo_sumber_berkurang_dan_tujuan_bertambah(): void
+    public function test_transfer_berhasil_saldo_sumber_berkurang_dan_tujuan_bertambah(): void
     {
         $response = $this->postJson('/api/transactions', [
             'type' => 'transfer',
@@ -185,7 +185,7 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
-    public function transfer_tidak_dihitung_sebagai_income(): void
+    public function test_transfer_tidak_dihitung_sebagai_income(): void
     {
         $this->postJson('/api/transactions', [
             'type' => 'transfer',
@@ -204,7 +204,7 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
-    public function transfer_tidak_dihitung_sebagai_expense(): void
+    public function test_transfer_tidak_dihitung_sebagai_expense(): void
     {
         $this->postJson('/api/transactions', [
             'type' => 'transfer',
@@ -223,7 +223,7 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
-    public function transfer_dengan_sumber_dan_tujuan_sama_ditolak(): void
+    public function test_transfer_dengan_sumber_dan_tujuan_sama_ditolak(): void
     {
         $response = $this->postJson('/api/transactions', [
             'type' => 'transfer',
@@ -238,7 +238,7 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
-    public function transfer_dengan_saldo_tidak_mencukupi_ditolak(): void
+    public function test_transfer_dengan_saldo_tidak_mencukupi_ditolak(): void
     {
         $response = $this->postJson('/api/transactions', [
             'type' => 'transfer',
@@ -253,7 +253,7 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
-    public function transfer_lintas_pengguna_ditolak(): void
+    public function test_transfer_lintas_pengguna_ditolak(): void
     {
         $response = $this->postJson('/api/transactions', [
             'type' => 'transfer',
@@ -268,7 +268,7 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
-    public function update_transfer_menghasilkan_saldo_yang_konsisten(): void
+    public function test_update_transfer_menghasilkan_saldo_yang_konsisten(): void
     {
         // Buat transfer dulu
         $transaction = Transaction::factory()->create([
@@ -307,7 +307,7 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
-    public function hapus_transfer_mengembalikan_saldo(): void
+    public function test_hapus_transfer_mengembalikan_saldo(): void
     {
         $transaction = Transaction::factory()->create([
             'user_id' => $this->user->id,
@@ -336,7 +336,194 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
-    public function pengguna_tidak_dapat_mengakses_transaksi_pengguna_lain(): void
+    public function test_expense_update_dengan_saldo_tidak_cukup_ditolak(): void
+    {
+        // Buat expense dulu
+        $transaction = Transaction::factory()->create([
+            'user_id' => $this->user->id,
+            'type' => 'expense',
+            'amount' => 200000,
+            'money_location_id' => $this->mlSource->id,
+            'category_id' => $this->categoryExpense->id,
+        ]);
+
+        $balanceBefore = $this->mlSource->fresh()->currentBalance();
+
+        // Coba update expense dengan jumlah yang membuat saldo negatif
+        // currentBalance = 1000000 - 200000 = 800000
+        // Jika diubah menjadi 900000, saldo akan jadi 800000 - 900000 + 200000 = 100000 (cukup)
+        // Jika diubah menjadi 1500000, saldo akan jadi 800000 - 1500000 + 200000 = -500000 (tidak cukup)
+        $response = $this->patchJson('/api/transactions/' . $transaction->id, [
+            'type' => 'expense',
+            'amount' => 1500000,
+            'transaction_date' => '2026-10-30',
+            'money_location_id' => $this->mlSource->id,
+            'category_id' => $this->categoryExpense->id,
+            'description' => 'Update expense',
+        ]);
+
+        $response->assertStatus(422);
+
+        // Verifikasi saldo tidak berubah
+        $this->assertEquals(
+            $balanceBefore,
+            $this->mlSource->fresh()->currentBalance()
+        );
+    }
+
+    /** @test */
+    public function test_expense_update_dengan_saldo_cukup_berhasil(): void
+    {
+        $transaction = Transaction::factory()->create([
+            'user_id' => $this->user->id,
+            'type' => 'expense',
+            'amount' => 200000,
+            'money_location_id' => $this->mlSource->id,
+            'category_id' => $this->categoryExpense->id,
+        ]);
+
+        $balanceBefore = $this->mlSource->fresh()->currentBalance();
+
+        // Kurangi expense dari 200.000 menjadi 100.000
+        $response = $this->patchJson('/api/transactions/' . $transaction->id, [
+            'type' => 'expense',
+            'amount' => 100000,
+            'transaction_date' => '2026-10-30',
+            'money_location_id' => $this->mlSource->id,
+            'category_id' => $this->categoryExpense->id,
+            'description' => 'Update expense',
+        ]);
+
+        $response->assertStatus(200);
+
+        // Saldo harus bertambah karena pengeluaran berkurang
+        // 800000 + 100000 = 900000
+        $this->assertEquals(
+            $balanceBefore + 100000,
+            $this->mlSource->fresh()->currentBalance()
+        );
+    }
+
+    /** @test */
+    public function test_update_expense_menjadi_transfer_validasi_saldo_sumber(): void
+    {
+        // Buat expense dulu
+        $transaction = Transaction::factory()->create([
+            'user_id' => $this->user->id,
+            'type' => 'expense',
+            'amount' => 100000,
+            'money_location_id' => $this->mlSource->id,
+            'category_id' => $this->categoryExpense->id,
+        ]);
+
+        // currentBalance source = 1000000 - 100000 = 900000
+
+        // Coba ubah menjadi transfer dengan jumlah yang melebihi saldo
+        $response = $this->patchJson('/api/transactions/' . $transaction->id, [
+            'type' => 'transfer',
+            'amount' => 1500000, // Lebih dari 900000
+            'transaction_date' => '2026-10-30',
+            'money_location_id' => $this->mlSource->id,
+            'destination_money_location_id' => $this->mlDest->id,
+            'description' => 'Ubah ke transfer',
+        ]);
+
+        $response->assertStatus(422);
+    }
+
+    /** @test */
+    public function test_update_transfer_menjadi_expense_validasi_saldo(): void
+    {
+        // Buat transfer dulu: Dompet -> BCA sebesar 100.000
+        // currentBalance Dompet = 1000000 - 100000 = 900000
+        // currentBalance BCA = 500000 + 100000 = 600000
+        $transaction = Transaction::factory()->create([
+            'user_id' => $this->user->id,
+            'type' => 'transfer',
+            'amount' => 100000,
+            'money_location_id' => $this->mlSource->id,
+            'destination_money_location_id' => $this->mlDest->id,
+        ]);
+
+        // Ubah menjadi expense dari Dompet sebesar 2000000
+        // currentBalance Dompet (exclude old) = 900000 + 100000 = 1000000
+        // 1000000 - 2000000 = -1000000 (tidak cukup)
+        $response = $this->patchJson('/api/transactions/' . $transaction->id, [
+            'type' => 'expense',
+            'amount' => 2000000,
+            'transaction_date' => '2026-10-30',
+            'money_location_id' => $this->mlSource->id,
+            'category_id' => $this->categoryExpense->id,
+            'destination_money_location_id' => null,
+            'description' => 'Ubah ke expense',
+        ]);
+
+        $response->assertStatus(422);
+    }
+
+    /** @test */
+    public function test_update_income_menjadi_expense_validasi_saldo(): void
+    {
+        // Buat income dulu: +5.000.000 ke Dompet
+        // currentBalance Dompet = 1000000 + 5000000 = 6000000
+        $transaction = Transaction::factory()->create([
+            'user_id' => $this->user->id,
+            'type' => 'income',
+            'amount' => 5000000,
+            'money_location_id' => $this->mlSource->id,
+            'category_id' => $this->categoryIncome->id,
+        ]);
+
+        // Ubah menjadi expense sebesar 7000000
+        // currentBalance Dompet (exclude old) = 6000000 - 5000000 = 1000000
+        // 1000000 - 7000000 = -6000000 (tidak cukup)
+        $response = $this->patchJson('/api/transactions/' . $transaction->id, [
+            'type' => 'expense',
+            'amount' => 7000000,
+            'transaction_date' => '2026-10-30',
+            'money_location_id' => $this->mlSource->id,
+            'category_id' => $this->categoryExpense->id,
+            'destination_money_location_id' => null,
+            'description' => 'Ubah ke expense',
+        ]);
+
+        $response->assertStatus(422);
+    }
+
+    /** @test */
+    public function test_update_transfer_ganti_money_location_sumber(): void
+    {
+        // Buat transfer: Dompet -> BCA sebesar 100.000
+        $transaction = Transaction::factory()->create([
+            'user_id' => $this->user->id,
+            'type' => 'transfer',
+            'amount' => 100000,
+            'money_location_id' => $this->mlSource->id,
+            'destination_money_location_id' => $this->mlDest->id,
+        ]);
+
+        $mlLain = MoneyLocation::factory()->create([
+            'user_id' => $this->user->id,
+            'name' => 'Mandiri',
+            'initial_balance' => 0,
+        ]);
+
+        // Ubah sumber dari Dompet ke Mandiri (saldo 0)
+        // Transfer 100.000 dari Mandiri (saldo 0) tidak cukup
+        $response = $this->patchJson('/api/transactions/' . $transaction->id, [
+            'type' => 'transfer',
+            'amount' => 100000,
+            'transaction_date' => '2026-10-30',
+            'money_location_id' => $mlLain->id,
+            'destination_money_location_id' => $this->mlDest->id,
+            'description' => 'Ganti sumber',
+        ]);
+
+        $response->assertStatus(422);
+    }
+
+    /** @test */
+    public function test_pengguna_tidak_dapat_mengakses_transaksi_pengguna_lain(): void
     {
         $otherTransaction = Transaction::factory()->create([
             'user_id' => $this->otherUser->id,
@@ -355,7 +542,7 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
-    public function daftar_transaksi_hanya_milik_pengguna_yang_login(): void
+    public function test_daftar_transaksi_hanya_milik_pengguna_yang_login(): void
     {
         Transaction::factory()->create([
             'user_id' => $this->otherUser->id,

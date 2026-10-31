@@ -34,8 +34,16 @@ class OpenAICompatibleProvider implements AIProviderInterface
             $client = $client->withToken($this->apiKey);
         }
 
-        $response = $client
-            ->post("{$this->baseUrl}/v1/chat/completions", $payload);
+        try {
+            $response = $client
+                ->post("{$this->baseUrl}/v1/chat/completions", $payload);
+        } catch (\Throwable $e) {
+            Log::warning('OpenAI-compatible provider connection error: ' . $e->getMessage());
+
+            throw new AIProviderException(
+                'Gagal menghubungi penyedia AI OpenAI-compatible.'
+            );
+        }
 
         if (! $response->successful()) {
             Log::error('OpenAI-compatible provider error', [

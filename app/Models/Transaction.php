@@ -19,6 +19,22 @@ class Transaction extends Model
     #[Hidden(['user_id', 'created_at', 'updated_at'])]
 
     /**
+     * The attributes that are mass assignable.
+     *
+     * @var array<int, string>
+     */
+    protected $fillable = [
+        'user_id',
+        'money_location_id',
+        'destination_money_location_id',
+        'category_id',
+        'type',
+        'amount',
+        'transaction_date',
+        'description',
+    ];
+
+    /**
      * The attributes that should be cast.
      *
      * @return array<string, string>

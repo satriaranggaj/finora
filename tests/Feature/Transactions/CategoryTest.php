@@ -23,7 +23,7 @@ class CategoryTest extends TestCase
     }
 
     /** @test */
-    public function kategori_berhasil_ditambahkan(): void
+    public function test_kategori_berhasil_ditambahkan(): void
     {
         $response = $this->postJson('/api/categories', [
             'name' => 'Transportasi',
@@ -39,7 +39,7 @@ class CategoryTest extends TestCase
     }
 
     /** @test */
-    public function daftar_kategori_hanya_milik_pengguna_yang_login(): void
+    public function test_daftar_kategori_hanya_milik_pengguna_yang_login(): void
     {
         Category::factory()->create([
             'user_id' => $this->user->id,
@@ -63,7 +63,7 @@ class CategoryTest extends TestCase
     }
 
     /** @test */
-    public function kategori_dengan_transaksi_tidak_dapat_dihapus(): void
+    public function test_kategori_dengan_transaksi_tidak_dapat_dihapus(): void
     {
         $cat = Category::factory()->create([
             'user_id' => $this->user->id,
@@ -90,7 +90,7 @@ class CategoryTest extends TestCase
     }
 
     /** @test */
-    public function pengguna_tidak_dapat_menghapus_kategori_pengguna_lain(): void
+    public function test_pengguna_tidak_dapat_menghapus_kategori_pengguna_lain(): void
     {
         $cat = Category::factory()->create([
             'user_id' => $this->otherUser->id,
