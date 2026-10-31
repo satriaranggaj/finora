@@ -20,7 +20,13 @@ const dashboardData = computed(() => page.props.dashboard as {
     monthly_income: number;
     monthly_expense: number;
     difference: number;
-    money_locations: Array<{ id: number; name: string; type: string | null; initial_balance: number | null }>;
+    money_locations: Array<{
+        id: number;
+        name: string;
+        type: string | null;
+        initial_balance: number | null;
+        current_balance: number | null;
+    }>;
     recent_transactions: Array<{ type: string; amount: number; transaction_date: string; description: string }>;
 } | null);
 
@@ -58,6 +64,10 @@ defineOptions({
                 <CardFooter class="flex items-center gap-2">
                     <span class="text-xs text-neutral-500">
                         {{ dashboardData?.money_locations?.length ?? 0 }} lokasi
+                    </span>
+                    <span class="text-xs font-medium"
+                        :class="(dashboardData?.money_locations?.reduce((acc: number, l: any) => acc + (l.current_balance || 0), 0) || 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'">
+                        Saldo: Rp{{ (dashboardData?.money_locations?.reduce((acc: number, l: any) => acc + (l.current_balance || 0), 0) || 0).toLocaleString('id-ID') }}
                     </span>
                 </CardFooter>
             </Card>

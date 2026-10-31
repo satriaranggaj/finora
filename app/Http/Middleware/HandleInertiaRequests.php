@@ -2,6 +2,8 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\MoneyLocation;
+use App\Models\Transaction;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -64,39 +66,46 @@ class HandleInertiaRequests extends Middleware
 
         return \Illuminate\Support\Facades\Cache::remember($cacheKey, 300, function () use ($user) {
             try {
-                $moneyLocations = \Illuminate\Support\Facades\DB::table('money_locations')
-                    ->where('user_id', $user->id)
-                    ->get(['id', 'name', 'type', 'initial_balance']);
+                $moneyLocations = MoneyLocation::forUser($user->id)
+                    ->orderBy('name')
+                    ->get();
 
-                $totalMoney = (int) $moneyLocations->sum(fn ($l) => (int) ($l->initial_balance ?? 0));
+                $totalMoney = (int) $moneyLocations->sum(fn ($l) => (int) $l->currentBalance());
 
                 $startOfMonth = now()->timezone('Asia/Jakarta')->startOfMonth()->format('Y-m-d');
                 $endOfMonth = now()->timezone('Asia/Jakarta')->endOfMonth()->format('Y-m-d');
 
-                $monthlyIncome = (int) \Illuminate\Support\Facades\DB::table('transactions')
-                    ->where('user_id', $user->id)
+                $monthlyIncome = (int) Transaction::where('user_id', $user->id)
                     ->where('type', 'income')
                     ->whereBetween('transaction_date', [$startOfMonth, $endOfMonth])
                     ->sum('amount');
 
-                $monthlyExpense = (int) \Illuminate\Support\Facades\DB::table('transactions')
-                    ->where('user_id', $user->id)
+                $monthlyExpense = (int) Transaction::where('user_id', $user->id)
                     ->where('type', 'expense')
                     ->whereBetween('transaction_date', [$startOfMonth, $endOfMonth])
                     ->sum('amount');
 
-                $recentTransactions = \Illuminate\Support\Facades\DB::table('transactions')
-                    ->where('user_id', $user->id)
+                $recentTransactions = Transaction::where('user_id', $user->id)
                     ->orderBy('transaction_date', 'desc')
                     ->limit(5)
                     ->get(['type', 'amount', 'transaction_date', 'description']);
+
+                $moneyLocationsData = $moneyLocations->map(function ($l) {
+                    return [
+                        'id' => $l->id,
+                        'name' => $l->name,
+                        'type' => $l->type,
+                        'initial_balance' => (int) $l->initial_balance,
+                        'current_balance' => (int) $l->currentBalance(),
+                    ];
+                });
 
                 return [
                     'total_money' => $totalMoney,
                     'monthly_income' => $monthlyIncome,
                     'monthly_expense' => $monthlyExpense,
                     'difference' => $monthlyIncome - $monthlyExpense,
-                    'money_locations' => $moneyLocations,
+                    'money_locations' => $moneyLocationsData,
                     'recent_transactions' => $recentTransactions,
                 ];
             } catch (\Throwable $e) {

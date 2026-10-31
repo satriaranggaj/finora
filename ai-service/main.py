@@ -12,16 +12,33 @@ import io
 
 app = FastAPI(title="Finora AI Service", version="1.0.0")
 
+# ---------- Konfigurasi via Environment ----------
+API_KEY = os.getenv("AI_API_KEY", "")
+AI_BASE_URL = os.getenv("AI_BASE_URL", "http://localhost:8001")
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
+
+# CORS: jangan menggunakan wildcard bersama credentials.
+# Dalam production, tentukan origin Laravel secara eksplisit.
+_cors_origins = os.getenv("AI_CORS_ORIGINS", "")
+cors_origins = [o.strip() for o in _cors_origins.split(",") if o.strip()] if _cors_origins else ["http://localhost:8000"]
+
+app = FastAPI(title="Finora AI Service", version="1.0.0")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=cors_origins,
+    allow_credentials=bool(API_KEY),  # Hanya enable credentials jika API key dikonfigurasi
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-API-Key"],
 )
 
-# ---------- Konfigurasi via Environment ----------
-API_KEY = os.getenv("AI_API_KEY", "")  # kosongkan jika tidak perlu autentikasi
+# ---------- Validasi keamanan ----------
+if ENVIRONMENT == "production" and not API_KEY:
+    import logging
+    logging.getLogger("uvicorn").warning(
+        "PERINGATAN: AI_API_KEY tidak dikonfigurasi di production. "
+        "Endpoint AI tidak dilindungi otentikasi."
+    )
 MODEL_NAME = os.getenv("MODEL_NAME", "TinyLlama/TinyLlama-1.1B-Chat-v1.0")
 DEVICE = os.getenv("DEVICE", "cpu")  # cpu | cuda | auto
 MAX_TOKENS = int(os.getenv("MAX_TOKENS", "2048"))
@@ -65,7 +82,7 @@ async def _startup():
 
 
 # ---------- Auth helper ----------
-def verify_api_key(x_api_key: Optional[str] = Header(default=None)):
+def verify_api_key(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")):
     if API_KEY and x_api_key != API_KEY:
         raise HTTPException(status_code=401, detail="Invalid API key")
 
@@ -192,8 +209,8 @@ async def chat_completions(req: ChatCompletionRequest):
                 }
             ],
         }
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=500, detail=f"Inferensi gagal: {str(exc)}")
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail="Layanan AI mengalami gangguan internal.")
 
 
 # ---------- Endpoint: receipt / extraction ----------
@@ -211,8 +228,8 @@ async def receipt_extract(
         contents = await image.read()
         img = Image.open(io.BytesIO(contents)).convert("RGB")
         width, height = img.size
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Gambar tidak valid: {str(exc)}")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Gambar tidak valid atau tidak dapat dibaca.")
 
     return {
         "is_receipt": True,
@@ -237,7 +254,6 @@ async def health():
         "model_loaded": model_loaded,
         "model": MODEL_NAME,
         "device": DEVICE,
-        "error": model_error,
     }
 
 

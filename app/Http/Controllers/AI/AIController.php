@@ -4,11 +4,14 @@ namespace App\Http\Controllers\AI;
 
 use App\Actions\Transactions\CreateTransaction;
 use App\Http\Controllers\Controller;
+use App\Models\Category;
+use App\Models\MoneyLocation;
 use App\Services\AI\AIService;
 use App\Services\AI\ReceiptExtractionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 
 class AIController extends Controller
 {
@@ -105,33 +108,113 @@ class AIController extends Controller
             'destination_money_location_id' => null,
         ];
 
-        // Resolve money location by name (case-insensitive)
+        // Resolve money location by name (case-insensitive, exact match)
         if (! empty($validated['money_location'])) {
-            $ml = \App\Models\MoneyLocation::where('user_id', $userId)
-                ->whereRaw('LOWER(name) = ?', [strtolower($validated['money_location'])])
-                ->first();
-            if ($ml) {
-                $data['money_location_id'] = $ml->id;
+            $name = strtolower(trim($validated['money_location']));
+
+            // Cek apakah nama ambigu (lebih dari satu lokasi dengan nama sama)
+            $matchingCount = MoneyLocation::forUser($userId)
+                ->whereRaw('LOWER(name) = ?', [$name])
+                ->count();
+
+            if ($matchingCount > 1) {
+                return response()->json([
+                    'message' => 'Nama lokasi uang ambigu. Silakan pilih lokasi yang lebih spesifik.',
+                    'clarifications' => [
+                        "Ditemukan {$matchingCount} lokasi uang dengan nama '{$validated['money_location']}'.",
+                    ],
+                ], 422);
             }
+
+            $ml = MoneyLocation::forUser($userId)
+                ->whereRaw('LOWER(name) = ?', [$name])
+                ->first();
+
+            if (! $ml) {
+                return response()->json([
+                    'message' => "Lokasi uang '{$validated['money_location']}' tidak ditemukan.",
+                    'clarifications' => [
+                        "Silakan sebutkan nama lokasi uang yang valid atau tambahkan terlebih dahulu.",
+                    ],
+                ], 422);
+            }
+
+            $data['money_location_id'] = $ml->id;
+        }
+
+        // Validasi money_location_id wajib untuk income/expense
+        if (in_array($validated['type'], ['income', 'expense']) && ! $data['money_location_id']) {
+            return response()->json([
+                'message' => 'Lokasi uang wajib diisi untuk pemasukan atau pengeluaran.',
+                'clarifications' => [
+                    'Silakan sebutkan lokasi uang tempat uang masuk atau keluar.',
+                ],
+            ], 422);
         }
 
         // Resolve destination for transfer
-        if ($validated['type'] === 'transfer' && ! empty($validated['destination_money_location'])) {
-            $dest = \App\Models\MoneyLocation::where('user_id', $userId)
-                ->whereRaw('LOWER(name) = ?', [strtolower($validated['destination_money_location'])])
-                ->first();
-            if ($dest) {
+        if ($validated['type'] === 'transfer') {
+            if (! empty($validated['destination_money_location'])) {
+                $destName = strtolower(trim($validated['destination_money_location']));
+
+                $destMatchingCount = MoneyLocation::forUser($userId)
+                    ->whereRaw('LOWER(name) = ?', [$destName])
+                    ->count();
+
+                if ($destMatchingCount > 1) {
+                    return response()->json([
+                        'message' => 'Nama lokasi tujuan ambigu. Silakan pilih lokasi yang lebih spesifik.',
+                        'clarifications' => [
+                            "Ditemukan {$destMatchingCount} lokasi uang dengan nama '{$validated['destination_money_location']}'.",
+                        ],
+                    ], 422);
+                }
+
+                $dest = MoneyLocation::forUser($userId)
+                    ->whereRaw('LOWER(name) = ?', [$destName])
+                    ->first();
+
+                if (! $dest) {
+                    return response()->json([
+                        'message' => "Lokasi tujuan '{$validated['destination_money_location']}' tidak ditemukan.",
+                        'clarifications' => [
+                            "Silakan sebutkan nama lokasi tujuan yang valid.",
+                        ],
+                    ], 422);
+                }
+
                 $data['destination_money_location_id'] = $dest->id;
+            }
+
+            if (! $data['destination_money_location_id']) {
+                return response()->json([
+                    'message' => 'Lokasi tujuan wajib diisi untuk transfer.',
+                    'clarifications' => [
+                        'Silakan sebutkan lokasi uang tujuan transfer.',
+                    ],
+                ], 422);
             }
         }
 
         // Resolve category by name
         if (! empty($validated['category'])) {
-            $cat = \App\Models\Category::where('user_id', $userId)
-                ->whereRaw('LOWER(name) = ?', [strtolower($validated['category'])])
+            $catName = strtolower(trim($validated['category']));
+
+            $cat = Category::forUser($userId)
+                ->whereRaw('LOWER(name) = ?', [$catName])
+                ->where('type', $validated['type'])
                 ->first();
+
             if ($cat) {
                 $data['category_id'] = $cat->id;
+            } elseif ($validated['type'] !== 'transfer') {
+                // Kategori opsional untuk income/expense, tapi jika disebutkan harus valid
+                return response()->json([
+                    'message' => "Kategori '{$validated['category']}' tidak ditemukan untuk jenis transaksi ini.",
+                    'clarifications' => [
+                        'Silakan sebutkan kategori yang valid atau biarkan kosong.',
+                    ],
+                ], 422);
             }
         }
 
@@ -143,8 +226,10 @@ class AIController extends Controller
                 'transaction' => $transaction,
             ], 201);
         } catch (\Throwable $e) {
+            Log::error('AI save draft failed: ' . $e->getMessage());
+
             return response()->json([
-                'message' => 'Gagal menyimpan draft: ' . $e->getMessage(),
+                'message' => 'Gagal menyimpan draft transaksi. Silakan coba lagi.',
             ], 400);
         }
     }
@@ -158,7 +243,7 @@ class AIController extends Controller
             'image' => ['required', 'image', 'max:10240'], // maks 10 MB
         ]);
 
-        $path = $request->file('image')->store('receipts', 'public');
+        $path = $request->file('image')->store('receipts', 'private');
 
         $result = $this->receiptService->extract($path);
 

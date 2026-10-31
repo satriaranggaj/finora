@@ -54,14 +54,13 @@ Queue job (notifikasi, laporan) / Cache write
 Inertia response → Halaman Vue
 ```
 
-## 4. Model Personal Workspace / Household
+## 4. Model Isolasi Data per User
 
 Keputusan desain untuk MVP:
 
-- **Versi awal cukup untuk satu user pribadi.** Setiap user memiliki satu personal workspace (secara default bisa diimplementasikan sebagai household milik satu anggota).
-- Kolaborasi household bersama (beberapa anggota, role kompleks) **ditunda ke fase berikutnya** jika dibutuhkan, untuk tidak memperlebar scope menjadi accounting/ERP.
-- Semua tabel finansial carries `workspace_id` / `household_id` untuk isolasi data.
-- Tidak ada role kompleks (owner/administrator/member/viewer) di MVP; otorisasi dasar milik pemilik workspace.
+- **Setiap user memiliki isolasi data sepenuhnya.** Semua tabel finansial (`money_locations`, `categories`, `transactions`) carries `user_id` untuk isolasi data.
+- Pengguna tidak dapat mengakses, mengubah, atau menghapus data milik pengguna lain.
+- Tidak ada role kompleks (owner/administrator/member/viewer) di MVP; otorisasi dasar berdasarkan pemilik data (`user_id`).
 
 Detail: `docs/SECURITY_MODEL.md`.
 
